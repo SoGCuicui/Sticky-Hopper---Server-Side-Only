@@ -4,7 +4,10 @@ import net.minecraft.block.AbstractBlock;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.entity.BlockEntity;
+import net.minecraft.block.entity.BlockEntityType;
 import net.minecraft.block.entity.HopperBlockEntity;
+import net.minecraft.component.DataComponentTypes;
+import net.minecraft.entity.TypedEntityData;
 import net.minecraft.entity.Entity;
 import net.minecraft.item.ItemConvertible;
 import net.minecraft.item.ItemStack;
@@ -29,9 +32,9 @@ public abstract class BlockMixin extends AbstractBlock implements ItemConvertibl
             Block.getDroppedStacks(state, (ServerWorld)world, pos, blockEntity).forEach((itemStack) -> {
                 NbtCompound nbt = new NbtCompound();
                 nbt.putBoolean("sticky", true);
-                itemStack.setSubNbt("BlockEntityTag", nbt);
+                itemStack.set(DataComponentTypes.BLOCK_ENTITY_DATA, TypedEntityData.create(BlockEntityType.HOPPER, nbt));
 
-                itemStack.setRepairCost(0); // Renamed items have that...
+                itemStack.set(DataComponentTypes.REPAIR_COST, 0); // Renamed items have that...
 
                 Block.dropStack(world, pos, itemStack);
             });
