@@ -10,8 +10,9 @@ import net.minecraft.entity.ItemEntity;
 import net.minecraft.inventory.Inventory;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
-import net.minecraft.nbt.NbtCompound;
 import net.minecraft.particle.ParticleTypes;
+import net.minecraft.storage.ReadView;
+import net.minecraft.storage.WriteView;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.text.MutableText;
 import net.minecraft.text.Text;
@@ -42,7 +43,7 @@ public abstract class HopperBlockEntityMixin extends LootableContainerBlockEntit
     @Override
     public boolean isEmpty() {
         if (this.isSticky) {
-            this.checkLootInteraction(null); // Needs to be done first
+            this.generateLoot(null); // Needs to be done first
             for (int i = 0; i < this.size(); ++i) {
                 if (this.getStack(i).getCount() > 1) {
                     return (false);
@@ -54,21 +55,21 @@ public abstract class HopperBlockEntityMixin extends LootableContainerBlockEntit
     }
 
     // If the NBT does not exist, it will be set to false by default
-    @Inject(method = "readNbt", at = @At("TAIL"))
-    public void sh_readNbt_tail(NbtCompound nbt, CallbackInfo info) { this.isSticky = nbt.getBoolean("sticky"); }
+    @Inject(method = "readData", at = @At("TAIL"))
+    public void sh_readData_tail(ReadView view, CallbackInfo info) { this.isSticky = view.getBoolean("sticky", false); }
 
     // If the Hopper is not sticky, we don't write the NBT, so it is like any new, "virgin" Hoppers
-    @Inject(method = "writeNbt", at = @At("TAIL"))
-    protected void sh_writeNbt_tail(NbtCompound nbt, CallbackInfo info) {
+    @Inject(method = "writeData", at = @At("TAIL"))
+    protected void sh_writeData_tail(WriteView view, CallbackInfo info) {
         if (this.isSticky) {
-            nbt.putBoolean("sticky", true);
+            view.putBoolean("sticky", true);
         }
     }
 
     @Inject(method = "serverTick", at = @At("HEAD"))
     private static void sh_serverTick_head(World world, BlockPos pos, BlockState state, HopperBlockEntity blockEntity, CallbackInfo info) {
         HopperBlockEntityMixin hopper = (HopperBlockEntityMixin) (Inventory) blockEntity;
-        if (!world.isClient && hopper.isSticky) {
+        if (!world.isClient() && hopper.isSticky) {
             if (hopper.particleCooldown > 0) {
                 --hopper.particleCooldown;
             } else if (RANDOM.nextBetween(0, 100) == 50) {
@@ -102,10 +103,10 @@ public abstract class HopperBlockEntityMixin extends LootableContainerBlockEntit
 
     // A Sticky Hopper can insert an item to the next inventory only if there is more than one item in a slot
     // ≥ v3.0: We allow to insert a non-stackable item from the slot defined by Main.config.nsif_observed_slot if needed (this method is then called a second time from sh_transfer_head below)
-    @Redirect(method = "insert", at = @At(value = "INVOKE", target = "Lnet/minecraft/inventory/Inventory;getStack(I)Lnet/minecraft/item/ItemStack;", ordinal = 0))
-    private static ItemStack sh_insert_getStack(Inventory inventory, int slot) {
-        ItemStack itemStack = inventory.getStack(slot);
-        if (!((HopperBlockEntityMixin) inventory).isSticky || itemStack.getCount() > 1) {
+    @Redirect(method = "insert", at = @At(value = "INVOKE", target = "Lnet/minecraft/block/entity/HopperBlockEntity;getStack(I)Lnet/minecraft/item/ItemStack;", ordinal = 0))
+    private static ItemStack sh_insert_getStack(HopperBlockEntity hopper, int slot) {
+        ItemStack itemStack = hopper.getStack(slot);
+        if (!((HopperBlockEntityMixin) (Inventory) hopper).isSticky || itemStack.getCount() > 1) {
             return (itemStack); // Inserts this item
         }
         return (ItemStack.EMPTY); // Ignores it
@@ -123,11 +124,13 @@ public abstract class HopperBlockEntityMixin extends LootableContainerBlockEntit
     // We can change a Hopper by dropping a single Honey Bottle or a single Snow Ball
     @Inject(method = "extract(Lnet/minecraft/inventory/Inventory;Lnet/minecraft/entity/ItemEntity;)Z", at = @At("HEAD"), cancellable = true)
     private static void sh_extract_head(Inventory inventory, ItemEntity itemEntity, CallbackInfoReturnable<Boolean> info) {
+        if (!(inventory instanceof HopperBlockEntity)) return;
         if (itemEntity.getStack().getCount() == 1) {
             if (((HopperBlockEntityMixin) inventory).isSticky) {
                 if (itemEntity.getStack().isOf(Items.SNOWBALL)) {
                     ((HopperBlockEntityMixin) inventory).isSticky = false;
-                    ((HopperBlockEntityMixin) inventory).setCustomName(null);
+                    ((LockableContainerBlockEntityAccessor) inventory).setCustomName(null);
+                    ((HopperBlockEntityMixin) inventory).markDirty();
 
                     itemEntity.discard();
                     info.setReturnValue(true);
@@ -135,9 +138,10 @@ public abstract class HopperBlockEntityMixin extends LootableContainerBlockEntit
             } else {
                 if (itemEntity.getStack().isOf(Items.HONEY_BOTTLE)) {
                     ((HopperBlockEntityMixin) inventory).isSticky = true;
-                    MutableText name = ((MutableText) Text.of("Sticky Hopper"));
+                    MutableText name = Text.literal("Sticky Hopper");
                     name.fillStyle(name.getStyle().withItalic(false));
-                    ((HopperBlockEntityMixin) inventory).setCustomName(name);
+                    ((LockableContainerBlockEntityAccessor) inventory).setCustomName(name);
+                    ((HopperBlockEntityMixin) inventory).markDirty();
 
                     itemEntity.setStack(new ItemStack(Items.GLASS_BOTTLE));
                     info.setReturnValue(true);
